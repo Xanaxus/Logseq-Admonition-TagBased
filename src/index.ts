@@ -1,5 +1,5 @@
 import '@logseq/libs'
-import { CALLOUTS, classifyTag } from './callouts'
+import { CALLOUTS, classifyTag, type TagClass } from './callouts'
 import { ADMONITION_CSS } from './styles'
 import {
   buildWrapped,
@@ -30,7 +30,7 @@ import { detectLabelTag, generateOverlayCSS, NON_NATIVE } from './overlays'
  * The native block is then themed by the injected CSS (see styles.ts).
  */
 
-const DEBUG = false
+const DEBUG = true
 function dbg(...args: unknown[]): void {
   if (DEBUG) console.log('[admonition]', ...args)
 }
@@ -45,21 +45,31 @@ const decorated = new Map<string, string>()
 
 async function resolveRefTitle(uuid: string): Promise<string | null> {
   const cached = titleCache.get(uuid)
-  if (cached !== undefined) return cached
+  if (cached) return cached // only successful resolutions are cached
 
-  let title: string | null = null
+  // Resolve a #[[uuid]] ref to its title. Tags in DB graphs are *classes*
+  // (e.g. user.class/Tip), so getBlock is tried first; getPage is the fallback.
+  // Independent try/catch so one failing API doesn't skip the other.
+  let blockTitle: string | null = null
+  let pageTitle: string | null = null
+  try {
+    const block = await logseq.Editor.getBlock(uuid)
+    blockTitle = (block?.title as string | undefined) ?? null
+  } catch (e) {
+    dbg('  getBlock error for', uuid, e)
+  }
   try {
     const page = await logseq.Editor.getPage(uuid)
-    title = (page?.originalName as string | undefined) ?? (page?.name as string | undefined) ?? null
-    if (!title) {
-      const block = await logseq.Editor.getBlock(uuid)
-      title = (block?.title as string | undefined) ?? null
-    }
-  } catch {
-    /* ignore */
+    pageTitle = (page?.originalName as string | undefined) ?? (page?.name as string | undefined) ?? null
+  } catch (e) {
+    dbg('  getPage error for', uuid, e)
   }
+
+  const title = blockTitle ?? pageTitle
+  if (DEBUG) dbg('  resolveRefTitle', uuid, '=> block:', JSON.stringify(blockTitle), 'page:', JSON.stringify(pageTitle))
+
   const norm = title ? title.toLowerCase() : null
-  titleCache.set(uuid, norm)
+  if (norm) titleCache.set(uuid, norm) // don't cache misses — retry next scan
   return norm
 }
 
@@ -82,38 +92,113 @@ async function findOpener(raw: string): Promise<Opener | null> {
   return earliest(candidates)
 }
 
-const INTERESTING_RE =
-  /#\[\[|#(note|tip|pinned|important|warning|caution|center|example|verse)\b/i
+/** tag id/uuid -> title, cached (tags resolve to numeric ids like {id:167}). */
+const tagTitleCache = new Map<string, string | null>()
+
+async function resolveTagName(item: unknown): Promise<string | null> {
+  if (!item || typeof item !== 'object') return null
+  const it = item as { originalName?: string; name?: string; title?: string; id?: number | string; uuid?: string }
+  const direct = it.originalName ?? it.name ?? it.title
+  if (direct) return direct
+
+  const ident: number | string | undefined = typeof it.uuid === 'string' ? it.uuid : it.id
+  if (ident == null) return null
+  const key = String(ident)
+  if (tagTitleCache.has(key)) return tagTitleCache.get(key) ?? null
+
+  let name: string | null = null
+  try {
+    const e = await logseq.Editor.getBlock(ident as never)
+    name = (e?.title as string | undefined) ?? null
+  } catch { /* ignore */ }
+  tagTitleCache.set(key, name)
+  return name
+}
+
+/**
+ * Resolve a callout from a block's structured tags. DB graphs hoist a class-ref
+ * tag (`#Tip` → `#[[uuid]]`) out of the title text, so plain-text detection
+ * misses it — but the tag still lives in block.tags (as `{id}` / `{uuid}`).
+ */
+async function calloutFromBlockTags(block: unknown): Promise<TagClass | null> {
+  const tags = (block as { tags?: unknown }).tags
+  if (!Array.isArray(tags)) return null
+  for (const item of tags) {
+    const name = await resolveTagName(item)
+    if (DEBUG && name) dbg('    tag', JSON.stringify(item), '=>', JSON.stringify(name))
+    const c = name ? classifyTag(name) : null
+    if (c) return c
+  }
+  return null
+}
 
 async function processBlock(uuid: string): Promise<void> {
   const block = await logseq.Editor.getBlock(uuid)
   if (!block) return
 
   const raw = (block.title as string | undefined) ?? block.content ?? ''
-  if (!raw) return
 
-  if (DEBUG && INTERESTING_RE.test(raw)) {
-    dbg('raw block content for', uuid, '=>', JSON.stringify(raw))
+  // DEBUG: dump any block that carries tags/refs or tag-ish text, so we can see
+  // exactly what the SDK returns (the on-disk `#[[uuid]]` may be stripped from
+  // .title for class-ref tags, which is why text detection misses them).
+  const meta = block as { refs?: unknown[]; tags?: unknown[]; content?: string }
+  const looksTagged =
+    /#|\*\*|#\+BEGIN_/.test(raw) || (meta.refs?.length ?? 0) > 0 || (meta.tags?.length ?? 0) > 0
+  if (DEBUG && looksTagged) {
+    dbg('block', uuid,
+      '\n    title=', JSON.stringify(raw.slice(0, 160)),
+      '\n    content=', JSON.stringify((meta.content ?? '').slice(0, 160)),
+      '\n    tags=', JSON.stringify(meta.tags),
+      '\n    refs=', JSON.stringify(meta.refs))
   }
+
+  if (!raw) return
 
   // non-native host carries a `**Label**` marker, so re-detect it here to (re)register the per-block overlay — this is what makes overlays survive reloads.
   if (raw.includes('#+BEGIN_')) {
     const tag = detectLabelTag(raw)
+    if (DEBUG && looksTagged) dbg('  already wrapped; detectLabelTag =>', tag)
     if (tag) decorated.set(uuid, tag)
     return
   }
 
   const opener = await findOpener(raw)
-  if (!opener) return
+  if (DEBUG && looksTagged) dbg('  findOpener =>', opener)
 
-  const wrapped = buildWrapped(raw, opener)
-  if (wrapped !== raw) {
-    dbg('rewriting', uuid, '=>', JSON.stringify(wrapped))
-    await logseq.Editor.updateBlock(uuid, wrapped)
+  if (opener) {
+    const wrapped = buildWrapped(raw, opener)
+    if (wrapped !== raw) {
+      dbg('rewriting', uuid, '=>', JSON.stringify(wrapped))
+      await logseq.Editor.updateBlock(uuid, wrapped)
+    }
+    if (opener.nonNative) decorated.set(uuid, opener.tag)
+    return
   }
 
-  // Non-native tags render via a recolored NOTE host + per-block CSS overlay.
-  if (opener.nonNative) decorated.set(uuid, opener.tag)
+  // Fallback: the tag was hoisted out of the title text (a class-ref like
+  // `#[[uuid]]`). Detect it from the block's structured tags and wrap the whole
+  // block, stripping any leftover leading ref token first.
+  const fromTags = await calloutFromBlockTags(block)
+  if (DEBUG && looksTagged) dbg('  calloutFromBlockTags =>', fromTags)
+  if (!fromTags) return
+
+  const cleaned = raw
+    .replace(/^[ \t]*#?\[\[[^\]\n]+\]\][ \t]*\n?/, '') // leading #[[uuid]] / [[name]]
+    .replace(/^[ \t]*#[A-Za-z][A-Za-z0-9_-]*[ \t]*\n?/, '') // or leading #name
+  const synthetic: Opener = {
+    index: 0,
+    token: '',
+    tag: fromTags.tag,
+    keyword: fromTags.keyword,
+    nonNative: fromTags.nonNative,
+    label: fromTags.label,
+  }
+  const wrapped = buildWrapped(cleaned, synthetic)
+  if (wrapped !== raw) {
+    dbg('rewriting (tag-based)', uuid, '=>', JSON.stringify(wrapped))
+    await logseq.Editor.updateBlock(uuid, wrapped)
+  }
+  if (fromTags.nonNative) decorated.set(uuid, fromTags.tag)
 }
 
 // === scanning ===
@@ -136,19 +221,29 @@ async function walk(blocks: TreeBlock[], editingUuid: EditingState): Promise<voi
 }
 
 async function scanCurrentPage(): Promise<void> {
+  // Re-assert the base admonition stylesheet every scan. Logseq can drop
+  // plugin-provided styles when switching graphs, and main() only injects this
+  // once at load — so without this, native admonitions go unstyled in whichever
+  // graph wasn't active when the plugin loaded. Keyed, so this is idempotent.
+  logseq.provideStyle({ key: 'db-admonitions', style: ADMONITION_CSS })
+
   try {
     const editingUuid = (await logseq.Editor.checkEditing()) as EditingState
     const page =
       (await logseq.Editor.getCurrentPage()) ?? (await logseq.Editor.getTodayPage())
+    const p = page as { originalName?: string; name?: string } | null
+    dbg('scan: page =', p?.originalName ?? p?.name ?? '(none)')
     if (!page) return
 
     const blocks = await logseq.Editor.getPageBlocksTree(
       (page.name as string) ?? (page.uuid as string),
     )
+    dbg('scan: top-level blocks =', blocks?.length ?? 0)
     if (!blocks) return
 
     decorated.clear()
     await walk(blocks as TreeBlock[], editingUuid)
+    dbg('scan: decorated (non-native) =', decorated.size)
     // Regenerate per-block overlays for non-native tags found this scan. An
     // empty payload also clears stale overlays from the previous page.
     logseq.provideStyle({ key: 'admonition-overlays', style: generateOverlayCSS(decorated) })
@@ -157,10 +252,98 @@ async function scanCurrentPage(): Promise<void> {
   }
 }
 
+/**
+ * Process blocks straight from a DB change event. Needed for the Journals feed
+ * (and any multi-page view) where getCurrentPage() is null, so the page-scoped
+ * scan finds nothing — here we act on exactly the blocks that changed.
+ */
+async function processChangedBlocks(blocks: Array<{ uuid?: string }>): Promise<void> {
+  try {
+    const editing = (await logseq.Editor.checkEditing()) as EditingState
+    for (const b of blocks) {
+      if (b?.uuid && b.uuid !== editing) await processBlock(b.uuid)
+    }
+    logseq.provideStyle({ key: 'admonition-overlays', style: generateOverlayCSS(decorated) })
+  } catch (err) {
+    console.warn('[admonition] onChanged error:', err)
+  }
+}
+
 let scanTimer: ReturnType<typeof setTimeout> | undefined
 function debouncedScan(delay = 400): void {
   clearTimeout(scanTimer)
   scanTimer = setTimeout(scanCurrentPage, delay)
+}
+
+// === orphan tag-page cleanup (manual command) ===
+
+/**
+ * Delete orphaned tag/class pages our callout names left behind. DB graphs
+ * create a `#Note` class page the moment you type the tag; after we rewrite the
+ * tag into `#+BEGIN_…` the page lingers with zero references. This sweeps ONLY
+ * our callout-named pages, and only when truly orphaned (no references and no
+ * content of their own). Any other tag/page is never touched. Reports results.
+ */
+async function removeOrphanTagPages(): Promise<void> {
+  const names = [...Object.keys(CALLOUTS), ...Object.keys(NON_NATIVE)]
+  const removed: string[] = []
+  const kept: string[] = []
+
+  for (const name of names) {
+    try {
+      const page = await logseq.Editor.getPage(name)
+      if (!page) continue
+      const title =
+        (page as { originalName?: string; name?: string }).originalName ??
+        (page as { name?: string }).name ??
+        name
+
+      // Guard 1: must have zero linked references. Fail-safe — on any doubt, keep.
+      let referenced = true
+      try {
+        const refs = await logseq.Editor.getPageLinkedReferences(title)
+        referenced = Array.isArray(refs) ? refs.length > 0 : !!refs
+      } catch {
+        referenced = true
+      }
+      if (referenced) {
+        kept.push(title)
+        continue
+      }
+
+      // Guard 2: must have no content of its own (auto-created tag pages are empty).
+      const tree = await logseq.Editor.getPageBlocksTree(title)
+      const hasContent =
+        Array.isArray(tree) &&
+        tree.some((b) => {
+          const t = (
+            (b as { title?: string; content?: string }).title ??
+            (b as { content?: string }).content ??
+            ''
+          ).trim()
+          return t.length > 0
+        })
+      if (hasContent) {
+        kept.push(title)
+        continue
+      }
+
+      await logseq.Editor.deletePage(title)
+      removed.push(title)
+    } catch (err) {
+      console.warn('[admonition] cleanup error for', name, err)
+    }
+  }
+
+  const msg = removed.length
+    ? `Removed ${removed.length} orphan admonition tag page(s): ${removed.join(', ')}`
+    : 'No orphan admonition tag pages to remove.'
+  try {
+    logseq.UI.showMsg(msg, removed.length ? 'success' : 'warning')
+  } catch {
+    /* ignore */
+  }
+  dbg('cleanup:', msg, '| kept:', kept)
 }
 
 // === entry ===
@@ -175,7 +358,12 @@ async function main(): Promise<void> {
 
   logseq.App.onRouteChanged(() => debouncedScan(500))
   logseq.DB.onChanged((e) => {
-    if (e.blocks && e.blocks.length > 0) debouncedScan(400)
+    if (e.blocks && e.blocks.length > 0) {
+      // Act on the changed blocks directly (covers the Journals feed where
+      // getCurrentPage() is null), then also rescan the page for overlays.
+      void processChangedBlocks(e.blocks as Array<{ uuid?: string }>)
+      debouncedScan(400)
+    }
   })
 
   // Slash command for each callout type (native + non-native): drop the opener
@@ -186,6 +374,14 @@ async function main(): Promise<void> {
       await logseq.Editor.insertAtEditingCursor(`#${name}\n`)
     })
   }
+
+  // Command palette: manually sweep orphaned admonition tag pages.
+  logseq.App.registerCommandPalette(
+    { key: 'admonitions-remove-orphan-tags', label: 'Admonitions: remove orphan tag pages' },
+    () => {
+      void removeOrphanTagPages()
+    },
+  )
 
   logseq.beforeunload(async () => {
     clearTimeout(scanTimer)
