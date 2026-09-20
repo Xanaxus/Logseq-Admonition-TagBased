@@ -141,7 +141,7 @@ ${glyphCSS(entry)}
   // ── EXAMPLE ──
   const exInfo = config.nativeByKeyword.get('EXAMPLE')
   const exFont = exInfo?.entry.font
-    || '"Noteworthy", "Noteworthy Light", "Bradley Hand", "Marker Felt", "Comic Sans MS", cursive'
+    || '"CodeNewRoman Nerd Font Mono", "CodeNewRoman NFM", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
   const exColors = exInfo?.colors
 
   parts.push(`
