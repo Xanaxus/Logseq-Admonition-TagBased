@@ -140,8 +140,7 @@ ${glyphCSS(entry)}
 
   // ── EXAMPLE ──
   const exInfo = config.nativeByKeyword.get('EXAMPLE')
-  const exFont = exInfo?.entry.font
-    || '"CodeNewRoman Nerd Font Mono", "CodeNewRoman NFM", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+  const exFont = exInfo?.entry.font || config.globalFont
   const exColors = exInfo?.colors
 
   parts.push(`
@@ -172,7 +171,7 @@ div.example :where(pre, code, p, span),
 
   // ── VERSE ──
   const vrInfo = config.nativeByKeyword.get('VERSE')
-  const vrFont = vrInfo?.entry.font || '"Luminari", "Papyrus", "Copperplate", serif'
+  const vrFont = vrInfo?.entry.font || config.globalFont
   const vrBorder = vrInfo?.colors?.border ?? 'var(--rx-gray-09, #6b6b6b)'
 
   parts.push(`

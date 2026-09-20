@@ -180,7 +180,7 @@ export const NATIVE_KEYWORDS: Record<string, string> = {
 const HINT_SVG = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path stroke='none' d='M0 0h24v24H0z' fill='none'/><path d='M17 21v-1.25c0 -2.311 .778 -1.92 2.244 -3.749a8 8 0 1 0 -14.244 -5.001q 0 .25 -1.876 3.518a1 1 0 0 0 .876 1.482h2v3a2 2 0 0 0 2 2h3'/><path d='M9 11a4 4 0 1 0 8 0a4 4 0 1 0 -8 0'/></svg>`
 
 export const DEFAULT_FONT =
-  '"Andale Mono", "AndaleMono", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+  '"CodeNewRoman Nerd Font Mono", "CodeNewRoman NFM", ui-monospace, "SF Mono", Menlo, Consolas, monospace'
 export const DEFAULT_FONT_SIZE = 'calc(.9em + 2px)'
 
 export const DEFAULT_ADMONITIONS: Record<string, AdmonitionEntry> = {
@@ -191,8 +191,8 @@ export const DEFAULT_ADMONITIONS: Record<string, AdmonitionEntry> = {
   warning:   { tag: 'warning',   label: 'Warning',   color: '#ea580c', native: true },
   caution:   { tag: 'caution',   label: 'Caution',   color: '#e11d48', native: true },
   center:    { tag: 'center',    label: 'Center',    native: true },
-  example:   { tag: 'example',   label: 'Example',   native: true, font: '"CodeNewRoman Nerd Font Mono", "CodeNewRoman NFM", ui-monospace, "SF Mono", Menlo, Consolas, monospace' },
-  verse:     { tag: 'verse',     label: 'Verse',     native: true, font: '"Luminari", "Papyrus", "Copperplate", serif' },
+  example:   { tag: 'example',   label: 'Example',   native: true },
+  verse:     { tag: 'verse',     label: 'Verse',     native: true },
   faq:       { tag: 'faq',       label: 'FAQ',       color: '#2563eb', glyph: 'f89c', host: 'NOTE' },
   danger:    { tag: 'danger',    label: 'Danger',    color: '#ea580c', glyph: 'f292', host: 'WARNING' },
   attention: { tag: 'attention', label: 'Attention', color: '#16a34a', glyph: 'f819', host: 'IMPORTANT' },
