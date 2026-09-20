@@ -1,8 +1,8 @@
 /**
  * Unit tests for the pure rewrite logic. Run with: `deno task test`
  *
- * These import the real src/transform.ts + src/callouts.ts (neither pulls in
- * the Logseq runtime), so they exercise exactly the code that ships.
+ * These import the real src modules (none pull in the Logseq runtime),
+ * so they exercise exactly the code that ships.
  */
 import {
   buildWrapped,
@@ -10,6 +10,11 @@ import {
   findLiteralOpeners,
 } from '../src/transform.ts'
 import { detectLabelTag, generateOverlayCSS } from '../src/overlays.ts'
+import { classifyTag } from '../src/callouts.ts'
+import { buildRuntimeConfig } from '../src/settings.ts'
+
+const config = buildRuntimeConfig()
+const classify = (name: string) => classifyTag(name, config)
 
 let passed = 0
 let failed = 0
@@ -28,7 +33,7 @@ function eq(label: string, actual: unknown, expected: unknown): void {
 
 /** Convenience: detect the earliest literal opener and wrap. */
 function wrap(raw: string): string {
-  const op = earliest(findLiteralOpeners(raw))
+  const op = earliest(findLiteralOpeners(raw, classify))
   if (!op) throw new Error('no opener found')
   return buildWrapped(raw, op)
 }
@@ -55,15 +60,15 @@ eq(
 )
 
 // --- Detection edges ---
-eq('non-callout tag yields no opener', earliest(findLiteralOpeners('just #random text')), null)
+eq('non-callout tag yields no opener', earliest(findLiteralOpeners('just #random text', classify)), null)
 eq(
   'already-wrapped content yields no literal opener (idempotent)',
-  findLiteralOpeners('#+BEGIN_CAUTION\nbody\n#+END_CAUTION'),
+  findLiteralOpeners('#+BEGIN_CAUTION\nbody\n#+END_CAUTION', classify),
   [],
 )
 eq(
   'earliest opener wins when two callouts are present',
-  earliest(findLiteralOpeners('#note alpha\n#tip beta'))?.keyword,
+  earliest(findLiteralOpeners('#note alpha\n#tip beta', classify))?.keyword,
   'NOTE',
 )
 
@@ -76,14 +81,14 @@ eq(
 eq(
   'non-native danger maps to the WARNING host (semantic mapping)',
   (() => {
-    const o = earliest(findLiteralOpeners('#danger watch out'))!
+    const o = earliest(findLiteralOpeners('#danger watch out', classify))!
     return { tag: o.tag, keyword: o.keyword, nonNative: o.nonNative, label: o.label }
   })(),
   { tag: 'danger', keyword: 'WARNING', nonNative: true, label: 'Danger' },
 )
 eq(
   'native opener stays native (no marker, no overlay)',
-  earliest(findLiteralOpeners('#caution x'))?.nonNative,
+  earliest(findLiteralOpeners('#caution x', classify))?.nonNative,
   false,
 )
 eq(
@@ -93,7 +98,7 @@ eq(
 )
 eq(
   'detectLabelTag reverses a **Label** marker back to its tag',
-  detectLabelTag('#+BEGIN_NOTE\n**FAQ**\nbody\n#+END_NOTE'),
+  detectLabelTag('#+BEGIN_NOTE\n**FAQ**\nbody\n#+END_NOTE', config),
   'faq',
 )
 
@@ -114,11 +119,11 @@ function lacks(label: string, haystack: string, needle: string): void {
   }
 }
 
-const hintCss = generateOverlayCSS(new Map([['u1', 'hint']]))
+const hintCss = generateOverlayCSS(new Map([['u1', 'hint']]), config)
 has('hint overlay hides body until hover', hintCss, ':not(.admonition-revealed) > .admonition-icon + div > *')
 has('hint overlay shows reveal caption', hintCss, 'click to reveal')
 
-const faqCss = generateOverlayCSS(new Map([['u1', 'faq']]))
+const faqCss = generateOverlayCSS(new Map([['u1', 'faq']]), config)
 lacks('faq (non-collapsed) has no reveal caption', faqCss, 'click to reveal')
 
 console.log(`\n${passed} passed, ${failed} failed`)

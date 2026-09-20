@@ -1,26 +1,44 @@
 /**
- * Native-admonition CSS, injected by the plugin via logseq.provideStyle().
+ * Admonition CSS generator, driven by RuntimeConfig.
  *
- * This is the second half of the merge: the plugin rewrites a #tag into a
- * native `#+BEGIN_<TYPE>` block (see index.ts), and Logseq renders that as
- * `.admonitionblock.<type>`. This stylesheet themes those native blocks, so
- * the user does not have to install it as a separate custom.css / theme.
- *
- * Source: `logseq-db-admonitions.css` by sourcebert —
- * https://gist.github.com/sourcebert/cbeb4799cc8f0925f23f8f76471da288
- * The colors use Logseq DB graph Radix tokens (--rx-*), so they adapt to
- * light/dark.
+ * Produces the base `.admonitionblock` styles plus per-type color / font /
+ * glyph overrides. Native colors are derived from each type's hex accent via
+ * hexToColorTokens; special types (example, verse) keep their structural
+ * styling but honor font / color overrides from settings.
  */
-export const ADMONITION_CSS = `
-/* Admonitions (injected by logseq-admonitions plugin) */
+import type { RuntimeConfig, NativeTypeInfo } from './settings'
+import { encodeSvgForMask } from './settings'
+
+function glyphCSS(entry: { glyph?: string; iconFont?: string }): string {
+  if (!entry.glyph) return ''
+  const isSvg = entry.glyph.trimStart().startsWith('<')
+  if (isSvg) {
+    return `  content: "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  background-color: var(--admonition-color);
+  -webkit-mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(entry.glyph)}") no-repeat center / contain;
+          mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(entry.glyph)}") no-repeat center / contain;`
+  }
+  return `  content: "\\${entry.glyph}";
+  font-family: ${entry.iconFont ?? '"tabler-icons"'};
+  font-size: 1.15em;
+  color: var(--admonition-color);`
+}
+
+export function generateAdmonitionCSS(config: RuntimeConfig): string {
+  const parts: string[] = []
+
+  // ── Base styles ──
+  parts.push(`
 .admonitionblock {
   --admonition-bg: var(--rx-gray-04);
   --admonition-color: inherit;
   --admonition-accent-color: var(--rx-gray-07);
   --admonition-element-bg: var(--rx-gray-05);
-  --admonition-font-size: calc(.9em + 2px);
-  --admonition-font-family: "Andale Mono", "AndaleMono",
-                            ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --admonition-font-size: ${config.globalFontSize};
+  --admonition-font-family: ${config.globalFont};
 
   padding: .8em 1.2em;
   border-radius: var(--ls-border-radius-low);
@@ -28,7 +46,6 @@ export const ADMONITION_CSS = `
   color: var(--admonition-color);
   font-family: var(--admonition-font-family) !important;
 }
-/* Beat Logseq's own font on inner nodes so the whole box reads as one voice. */
 .admonitionblock :where(pre, code, p, span, strong, em, li) {
   font-family: var(--admonition-font-family) !important;
 }
@@ -72,49 +89,6 @@ export const ADMONITION_CSS = `
   color: inherit;
 }
 
-.admonitionblock.note {
-  --admonition-bg: var(--rx-amber-03);
-  --admonition-color: var(--rx-amber-09);
-  --admonition-accent-color: var(--rx-amber-08);
-  --admonition-element-bg: var(--rx-amber-05);
-}
-
-.admonitionblock.tip {
-  --admonition-bg: var(--rx-cyan-03);
-  --admonition-color: var(--rx-cyan-09);
-  --admonition-accent-color: var(--rx-cyan-08);
-  --admonition-element-bg: var(--rx-cyan-05);
-}
-
-.admonitionblock.pinned {
-  --admonition-bg: var(--rx-teal-03);
-  --admonition-color: var(--rx-teal-09);
-  --admonition-accent-color: var(--rx-teal-08);
-  --admonition-element-bg: var(--rx-teal-05);
-}
-
-.admonitionblock.important {
-  --admonition-bg: var(--rx-red-03);
-  --admonition-color: var(--rx-red-09);
-  --admonition-accent-color: var(--rx-red-08);
-  --admonition-element-bg: var(--rx-red-05);
-}
-
-.admonitionblock.warning {
-  --admonition-bg: var(--rx-orange-05);
-  --admonition-color: var(--rx-orange-09);
-  --admonition-accent-color: var(--rx-orange-09);
-  --admonition-element-bg: var(--rx-orange-07);
-}
-
-.admonitionblock.caution {
-  --admonition-bg: var(--rx-tomato-05);
-  --admonition-color: var(--rx-tomato-09);
-  --admonition-accent-color: var(--rx-tomato-09);
-  --admonition-element-bg: var(--rx-tomato-07);
-}
-
-/* Type label — a small uppercase heading at the top of each native box. */
 .admonitionblock > .admonition-icon + div::before {
   display: block;
   color: var(--admonition-accent-color);
@@ -123,47 +97,85 @@ export const ADMONITION_CSS = `
   font-weight: 700;
   letter-spacing: .05em;
   margin-bottom: .25em;
-}
-.admonitionblock.note > .admonition-icon + div::before { content: "Note"; }
-.admonitionblock.tip > .admonition-icon + div::before { content: "Tip"; }
-.admonitionblock.pinned > .admonition-icon + div::before { content: "Pinned"; }
-.admonitionblock.important > .admonition-icon + div::before { content: "Important"; }
-.admonitionblock.warning > .admonition-icon + div::before { content: "Warning"; }
-.admonitionblock.caution > .admonition-icon + div::before { content: "Caution"; }
+}`)
 
-/* ── EXAMPLE ─────────────────────────────────────────────
-   Grey tint + CodeNewRoman Nerd Font Mono. Logseq renders #+BEGIN_EXAMPLE
-   as <div class="example"> via the generic Custom-block branch (block.cljs). */
+  // ── Per native type: colors, label, font, glyph ──
+  const ADMONITION_TYPES = ['NOTE', 'TIP', 'PINNED', 'IMPORTANT', 'WARNING', 'CAUTION']
+
+  for (const kw of ADMONITION_TYPES) {
+    const info = config.nativeByKeyword.get(kw)
+    if (!info) continue
+    const cls = kw.toLowerCase()
+    const { entry, colors } = info
+
+    if (colors) {
+      parts.push(`
+.admonitionblock.${cls} {
+  --admonition-bg: ${colors.bg};
+  --admonition-color: ${colors.text};
+  --admonition-accent-color: ${colors.border};
+  --admonition-element-bg: ${colors.badge};
+}
+html.dark .admonitionblock.${cls} {
+  --admonition-color: ${colors.textDark};
+}`)
+    }
+
+    if (entry.font || entry.fontSize) {
+      const fontLine = entry.font ? `  --admonition-font-family: ${entry.font};\n` : ''
+      const sizeLine = entry.fontSize ? `  --admonition-font-size: ${entry.fontSize};\n` : ''
+      parts.push(`.admonitionblock.${cls} {\n${fontLine}${sizeLine}}`)
+    }
+
+    parts.push(`.admonitionblock.${cls} > .admonition-icon + div::before { content: "${entry.label}"; }`)
+
+    if (entry.glyph) {
+      parts.push(`
+.admonitionblock.${cls} > .admonition-icon > svg { display: none !important; }
+.admonitionblock.${cls} > .admonition-icon::after {
+${glyphCSS(entry)}
+}`)
+    }
+  }
+
+  // ── EXAMPLE ──
+  const exInfo = config.nativeByKeyword.get('EXAMPLE')
+  const exFont = exInfo?.entry.font
+    || '"Noteworthy", "Noteworthy Light", "Bradley Hand", "Marker Felt", "Comic Sans MS", cursive'
+  const exColors = exInfo?.colors
+
+  parts.push(`
 div.example,
 .example-block,
 .admonitionblock.example {
-  background-color: var(--rx-gray-03);
-  border: 1px solid var(--rx-gray-06);
+  background-color: ${exColors?.bg ?? 'var(--rx-gray-03)'};
+  border: 1px solid ${exColors?.border ?? 'var(--rx-gray-06)'};
   border-radius: var(--ls-border-radius-low);
   padding: .8em 1.2em;
   margin: .4em 0;
-  font-family: "Noteworthy", "Noteworthy Light", "Bradley Hand",
-               "Marker Felt", "Comic Sans MS", cursive !important;
-  color: var(--rx-gray-12);
+  font-family: ${exFont} !important;
+  color: ${exColors?.text ?? 'var(--rx-gray-12)'};
 }
 html.dark div.example,
 html.dark .example-block,
 html.dark .admonitionblock.example {
-  background-color: var(--rx-gray-04);
-  border-color: var(--rx-gray-07);
+  background-color: ${exColors ? exColors.bg : 'var(--rx-gray-04)'};
+  border-color: ${exColors?.border ?? 'var(--rx-gray-07)'};
+  ${exColors ? `color: ${exColors.textDark};` : ''}
 }
-/* Beat Logseq's inner <pre>/<code> font — they otherwise inherit
-   --ls-font-family or a code-font var at higher specificity. */
 div.example :where(pre, code, p, span),
 .example-block :where(pre, code, p, span),
 .admonitionblock.example :where(pre, code, p, span) {
   font-family: inherit !important;
   background: transparent !important;
-}
+}`)
 
-/* ── VERSE ─────────────────────────────────────────────
-   No tint, Luminari, decorative double frame with corner fleurons.
-   Logseq renders #+BEGIN_VERSE as <div class="verse">. */
+  // ── VERSE ──
+  const vrInfo = config.nativeByKeyword.get('VERSE')
+  const vrFont = vrInfo?.entry.font || '"Luminari", "Papyrus", "Copperplate", serif'
+  const vrBorder = vrInfo?.colors?.border ?? 'var(--rx-gray-09, #6b6b6b)'
+
+  parts.push(`
 div.verse,
 .verse-block,
 .admonitionblock.verse {
@@ -171,11 +183,11 @@ div.verse,
   background: transparent;
   padding: 1.6em 2em;
   margin: .6em 0;
-  font-family: "Luminari", "Papyrus", "Copperplate", serif;
+  font-family: ${vrFont};
   font-size: 1.05em;
   line-height: 1.65;
-  border: 1px solid var(--rx-gray-09, #6b6b6b);
-  outline: 3px double var(--rx-gray-09, #6b6b6b);
+  border: 1px solid ${vrBorder};
+  outline: 3px double ${vrBorder};
   outline-offset: 4px;
   border-radius: 2px;
 }
@@ -189,14 +201,14 @@ div.verse::after,
   font-family: "Luminari", serif;
   font-size: 1.6em;
   line-height: 1;
-  color: var(--rx-gray-10, #6b6b6b);
+  color: ${vrBorder};
   opacity: .7;
   pointer-events: none;
 }
 div.verse::before,
 .verse-block::before,
 .admonitionblock.verse::before {
-  content: "❦";
+  content: "\\2766";
   top: -.15em;
   left: .4em;
   background: var(--ls-primary-background-color, var(--rx-gray-01, #fff));
@@ -205,7 +217,7 @@ div.verse::before,
 div.verse::after,
 .verse-block::after,
 .admonitionblock.verse::after {
-  content: "❦";
+  content: "\\2766";
   bottom: -.55em;
   right: .4em;
   background: var(--ls-primary-background-color, var(--rx-gray-01, #fff));
@@ -217,5 +229,7 @@ div.verse :where(pre, p),
   font-family: inherit;
   background: transparent;
   white-space: pre-wrap;
+}`)
+
+  return parts.join('\n')
 }
-`
