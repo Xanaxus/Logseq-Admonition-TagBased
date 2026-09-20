@@ -43,6 +43,66 @@ const titleCache = new Map<string, string | null>()
 /** uuid -> non-native tag name, for per-block CSS overlays. Rebuilt each scan. */
 const decorated = new Map<string, string>()
 
+/** uuids of blocks whose tag is `collapsed` — the click handler reveals only these. */
+const collapsedUuids = new Set<string>()
+
+/** Recompute `collapsedUuids` from the current `decorated` map. */
+function recomputeCollapsed(): void {
+  collapsedUuids.clear()
+  for (const [uuid, tag] of decorated) {
+    if (NON_NATIVE[tag]?.collapsed) collapsedUuids.add(uuid)
+  }
+}
+
+/**
+ * Toggle-on-click for collapsed admonitions. Blocks live in the Logseq app
+ * document (the plugin runs in an iframe, so we reach it via top/parent). Logseq
+ * enters edit mode on **mousedown**, before `click` fires — so we intercept
+ * mousedown in the capture phase and `preventDefault()` it, which both blocks
+ * the edit and lets us toggle `.admonition-revealed`. Clicking the icon toggles
+ * it back. The class lives on the DOM node, so a re-render re-collapses it.
+ */
+function installRevealHandler(): void {
+  const docs: Document[] = []
+  try {
+    const appDoc = (top as (Window & typeof globalThis) | null)?.document ?? parent.document
+    if (appDoc) docs.push(appDoc)
+  } catch {
+    /* cross-origin — fall back to our own document below */
+  }
+  // Also bind our own document: harmless if blocks aren't here, a safety net if
+  // top/parent access is blocked.
+  if (!docs.includes(document)) docs.push(document)
+
+  const onDown = (e: Event) => {
+    const t = e.target as HTMLElement | null
+    if (!t || typeof t.closest !== 'function') return
+    const lsBlock = t.closest('.ls-block[blockid]') as HTMLElement | null
+    if (!lsBlock) return
+    const uuid = lsBlock.getAttribute('blockid')
+    if (!uuid || !collapsedUuids.has(uuid)) return
+    const adm = lsBlock.querySelector('.admonitionblock') as HTMLElement | null
+    // Guard: the admonition must belong to THIS block, not a nested child.
+    if (!adm || adm.closest('.ls-block[blockid]') !== lsBlock) return
+    const onIcon = !!t.closest('.admonition-icon')
+    const revealed = adm.classList.contains('admonition-revealed')
+    // When open, let normal interaction (text select / edit) through — only the
+    // icon re-collapses it.
+    if (revealed && !onIcon) return
+    // Block Logseq's edit-on-mousedown and toggle instead.
+    e.preventDefault()
+    e.stopPropagation()
+    adm.classList.toggle('admonition-revealed')
+  }
+
+  for (const d of docs) {
+    d.addEventListener('mousedown', onDown, true)
+    // Some Logseq builds fire edit on pointerdown; cover both.
+    d.addEventListener('pointerdown', onDown, true)
+  }
+  dbg('installRevealHandler: click-to-reveal armed on', docs.length, 'document(s)')
+}
+
 async function resolveRefTitle(uuid: string): Promise<string | null> {
   const cached = titleCache.get(uuid)
   if (cached) return cached // only successful resolutions are cached
@@ -85,7 +145,7 @@ async function findOpener(raw: string): Promise<Opener | null> {
     const title = await resolveRefTitle(m[1])
     const c = title ? classifyTag(title) : null
     if (c) {
-      candidates.push({ index: m.index ?? 0, token: m[0], tag: c.tag, keyword: c.keyword, nonNative: c.nonNative })
+      candidates.push({ index: m.index ?? 0, token: m[0], tag: c.tag, keyword: c.keyword, nonNative: c.nonNative, label: c.label })
     }
   }
 
@@ -126,6 +186,26 @@ async function calloutFromBlockTags(block: unknown): Promise<TagClass | null> {
   for (const item of tags) {
     const name = await resolveTagName(item)
     if (DEBUG && name) dbg('    tag', JSON.stringify(item), '=>', JSON.stringify(name))
+    // Newer Logseq DB puts only the meta "Tag" class here; skip it.
+    if (name && name.toLowerCase() === 'tag') continue
+    const c = name ? classifyTag(name) : null
+    if (c) return c
+  }
+  return null
+}
+
+/**
+ * Newer Logseq DB doesn't put the applied class in block.tags — it lands in
+ * block.refs as `{id: <n>}`. Resolve each ref and pick the first one that
+ * classifies as a callout.
+ */
+async function calloutFromBlockRefs(block: unknown): Promise<TagClass | null> {
+  const refs = (block as { refs?: unknown }).refs
+  if (!Array.isArray(refs)) return null
+  for (const item of refs) {
+    const name = await resolveTagName(item)
+    if (DEBUG && name) dbg('    ref', JSON.stringify(item), '=>', JSON.stringify(name))
+    if (name && name.toLowerCase() === 'tag') continue
     const c = name ? classifyTag(name) : null
     if (c) return c
   }
@@ -178,13 +258,17 @@ async function processBlock(uuid: string): Promise<void> {
   // Fallback: the tag was hoisted out of the title text (a class-ref like
   // `#[[uuid]]`). Detect it from the block's structured tags and wrap the whole
   // block, stripping any leftover leading ref token first.
-  const fromTags = await calloutFromBlockTags(block)
-  if (DEBUG && looksTagged) dbg('  calloutFromBlockTags =>', fromTags)
+  const fromTags =
+    (await calloutFromBlockTags(block)) ?? (await calloutFromBlockRefs(block))
+  if (DEBUG && looksTagged) dbg('  calloutFromBlockTags/Refs =>', fromTags)
   if (!fromTags) return
 
+  const tagName = fromTags.tag
   const cleaned = raw
     .replace(/^[ \t]*#?\[\[[^\]\n]+\]\][ \t]*\n?/, '') // leading #[[uuid]] / [[name]]
     .replace(/^[ \t]*#[A-Za-z][A-Za-z0-9_-]*[ \t]*\n?/, '') // or leading #name
+    // Newer DB writes the bare tag name as the title (no `#`) — drop it.
+    .replace(new RegExp(`^[ \\t]*${tagName}[ \\t]*\\n?`, 'i'), '')
   const synthetic: Opener = {
     index: 0,
     token: '',
@@ -244,6 +328,7 @@ async function scanCurrentPage(): Promise<void> {
     decorated.clear()
     await walk(blocks as TreeBlock[], editingUuid)
     dbg('scan: decorated (non-native) =', decorated.size)
+    recomputeCollapsed()
     // Regenerate per-block overlays for non-native tags found this scan. An
     // empty payload also clears stale overlays from the previous page.
     logseq.provideStyle({ key: 'admonition-overlays', style: generateOverlayCSS(decorated) })
@@ -263,6 +348,7 @@ async function processChangedBlocks(blocks: Array<{ uuid?: string }>): Promise<v
     for (const b of blocks) {
       if (b?.uuid && b.uuid !== editing) await processBlock(b.uuid)
     }
+    recomputeCollapsed()
     logseq.provideStyle({ key: 'admonition-overlays', style: generateOverlayCSS(decorated) })
   } catch (err) {
     console.warn('[admonition] onChanged error:', err)
@@ -353,6 +439,9 @@ async function main(): Promise<void> {
 
   // Half 2 of the merge: theme the native admonition blocks we create.
   logseq.provideStyle({ key: 'db-admonitions', style: ADMONITION_CSS })
+
+  // Click-to-reveal for collapsed admonitions (e.g. #hint).
+  installRevealHandler()
 
   setTimeout(scanCurrentPage, 800)
 

@@ -5,11 +5,29 @@
  * Glyphs are Tabler icon code points (the icon font Logseq bundles); the choices mirror the conventional callout icons.
  */
 
+/** Escape an inline SVG for embedding in a CSS `url("data:image/svg+xml;utf8,...")` mask. */
+function encodeSvgForMask(svg: string): string {
+  return svg
+    .replace(/"/g, `'`)
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E')
+    .replace(/#/g, '%23')
+    .replace(/\n/g, ' ')
+    .replace(/\s+/g, ' ')
+}
+
 export interface NonNativeDef {
   /** Badge text shown at the top of the box, e.g. "FAQ". Also the re-detect marker. */
   label: string
   color: ColorGroup
-  glyph: string
+  /** Tabler-icons codepoint (hex, no `\`). Ignored if `svg` is set. */
+  glyph?: string
+  /** Font-family for the glyph. Defaults to `tabler-icons`; override for non-Tabler unicode chars. */
+  iconFont?: string
+  /** Inline SVG string — used as a mask-image, immune to Logseq's font version. Takes precedence over `glyph`. */
+  svg?: string
+  /** Hide the body until hovered/tapped; the box collapses to a `Label · hover to reveal` bar. */
+  collapsed?: boolean
 }
 
 export type ColorGroup =
@@ -17,6 +35,7 @@ export type ColorGroup =
   | 'green'
   | 'teal'
   | 'orange'
+  | 'hint'
 
 /**
  * Color groups mapped to Logseq's Radix color tokens.
@@ -59,13 +78,28 @@ export const COLOR_GROUPS: Record<ColorGroup, ColorTokens> = {
     textDark: 'var(--rx-orange-09, #fb923c)',
     badge: 'var(--rx-orange-05-alpha, rgba(251, 146, 60, 0.25))',
   },
+  // Custom dark-amber for #hint — the user-picked #9a6304 accent.
+  hint: {
+    bg: 'rgba(154, 99, 4, 0.10)',
+    border: '#9a6304',
+    text: '#9a6304',
+    textDark: '#d4a34b',
+    badge: 'rgba(154, 99, 4, 0.20)',
+  },
 }
 
 export const NON_NATIVE: Record<string, NonNativeDef> = {
-  faq:       { label: 'FAQ',       color: 'blue', glyph: 'f89c' }, // bolt 
-  danger:    { label: 'Danger',    color: 'orange', glyph: 'f292' }, //skull 
+  faq:       { label: 'FAQ',       color: 'blue', glyph: 'f89c' }, // bolt
+  danger:    { label: 'Danger',    color: 'orange', glyph: 'f292' }, //skull
   attention: { label: 'Attention', color: 'green', glyph: 'f819' }, // bell-ringing
   src:       { label: 'Src',       color: 'teal', glyph: 'ebb2' }, // terminal
+  hint: {
+    label: 'Hint',
+    color: 'hint',
+    collapsed: true,
+    // Tabler thinking-high — inlined so it renders regardless of Logseq's font version.
+    svg: `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path stroke='none' d='M0 0h24v24H0z' fill='none'/><path d='M17 21v-1.25c0 -2.311 .778 -1.92 2.244 -3.749a8 8 0 1 0 -14.244 -5.001q 0 .25 -1.876 3.518a1 1 0 0 0 .876 1.482h2v3a2 2 0 0 0 2 2h3'/><path d='M9 11a4 4 0 1 0 8 0a4 4 0 1 0 -8 0'/></svg>`,
+  },
 }
 
 export function isNonNative(name: string): boolean {
@@ -77,8 +111,9 @@ export function isNonNative(name: string): boolean {
  * Used to rebuild overlays after a reload (the tag itself is gone post-wrap).
  */
 export function detectLabelTag(raw: string): string | null {
+  const lower = raw.toLowerCase()
   for (const [tag, def] of Object.entries(NON_NATIVE)) {
-    if (raw.includes(`**${def.label}**`)) return tag
+    if (lower.includes(`**${def.label.toLowerCase()}**`)) return tag
   }
   return null
 }
@@ -108,27 +143,44 @@ ${adm} {
 html.dark ${adm} {
   --admonition-color: ${c.textDark};
 }
-/* swap the native host icon for this tag's Tabler glyph */
+/* swap the native host icon for this tag's icon */
 ${adm} > .admonition-icon > svg { display: none !important; }
 ${adm} > .admonition-icon::after {
-  content: "\\${def.glyph}";
-  font-family: "tabler-icons";
+${def.svg
+  ? `  content: "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  background-color: var(--admonition-color);
+  -webkit-mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(def.svg)}") no-repeat center / contain;
+          mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(def.svg)}") no-repeat center / contain;`
+  : `  content: "\\${def.glyph ?? 'ea51'} ";
+  font-family: ${def.iconFont ?? '"tabler-icons"'};
   font-size: 1.15em;
-  color: var(--admonition-color);
+  color: var(--admonition-color);`}
 }
 /* hide the host's native type label — this block's label is its **${def.label}** marker */
 ${adm} > .admonition-icon + div::before { content: none; }
-/* style the **${def.label}** marker line as an accent mini-heading */
-${adm} > .admonition-icon + div :where(strong):first-child {
-  display: block;
-  color: var(--admonition-accent-color);
-  text-transform: uppercase;
-  font-size: .72em;
-  font-weight: 700;
-  letter-spacing: .05em;
-  margin-bottom: .25em;
+/* Bump the **${def.label}** marker line so it reads as a heading above the body.
+   Wide selector net for Logseq DB's varying wrappers around the leading strong. */
+${adm} .admonition-icon + div > *:first-child,
+${adm} .admonition-icon + div > *:first-child > strong:first-child,
+${adm} .admonition-icon + div > strong:first-child,
+${adm} .admonition-icon + div > p:first-child > strong:first-child {
+  font-size: 1.35em !important;
+  line-height: 1.3 !important;
+  margin-bottom: .35em !important;
 }
-`)
+${def.collapsed ? `
+/* collapsed until clicked: hide the body, show a caption in the label slot.
+   The .admonition-revealed class is toggled by a click handler in index.ts. */
+${adm} { cursor: pointer; }
+${adm}:not(.admonition-revealed) > .admonition-icon + div > * { display: none !important; }
+${adm}:not(.admonition-revealed) > .admonition-icon + div::before {
+  content: "${def.label} \\00b7 click to reveal";
+  margin-bottom: 0 !important;
+}
+` : ''}`)
   }
 
   return rules.join('\n')

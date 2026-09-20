@@ -78,11 +78,18 @@ overlay (so e.g. =#faq= is distinct from a plain =#note=):
 | =danger=    | orange | WARNING   |
 | =attention= | green  | IMPORTANT |
 | =src=       | teal   | NOTE      |
+| =hint=      | amber  | TIP       |
 
 Edit the =NON_NATIVE= table in =src/overlays.ts= to change a tag's color
 (=COLOR_GROUPS= Radix tokens) or icon (a Tabler glyph code point), add tags, or
 remove them. The host only matters structurally — the overlay fully recolors and
 re-icons the box.
+
+=#hint= is collapsed by default: it renders as a one-line =HINT · click to reveal=
+bar. Click it to expand; click the icon to collapse it again (a small click
+handler in =index.ts= toggles an =.admonition-revealed= class). The revealed
+state lives on the DOM node, so re-rendering the block re-collapses it. Set
+=collapsed: true= on any =NON_NATIVE= entry to give it the same treatment.
 
 * Build
 
@@ -106,6 +113,17 @@ deno check src/index.ts   # typecheck
 - DB graphs only (=supportsDBOnly=).
 - The block currently being edited is skipped, so your cursor is never yanked;
   the rewrite fires once you move off the block.
+
+* Known issues
+
+- *Journals feed*: tags typed inside the Journals feed do not rewrite. Open the
+  journal page directly (click the date header) as a workaround. Fix planned for
+  the next version.
+- *Tag stops rewriting after re-use*: Logseq DB caches its class pages, and once
+  a callout class (=#note=, =#tip=, =#warning=, …) has been created and later
+  orphaned, subsequent uses can be ignored by the scanner. Run the command
+  palette action *Admonitions: remove orphan tag pages* to clear the stale class
+  pages — new tags will then rewrite again.
 
 * Credits
 

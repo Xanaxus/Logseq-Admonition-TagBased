@@ -43,6 +43,7 @@ const HOST_KEYWORD_MAP: Record<string, string> = {
   faq: 'NOTE',
   danger: 'WARNING',
   attention: 'IMPORTANT',
+  hint: 'TIP',
   // everything else defaults to NOTE; the per-block overlay fully recolors and
   // re-icons it, so the host is just a structural base.
 }

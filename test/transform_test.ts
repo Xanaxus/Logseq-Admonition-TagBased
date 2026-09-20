@@ -9,7 +9,7 @@ import {
   earliest,
   findLiteralOpeners,
 } from '../src/transform.ts'
-import { detectLabelTag } from '../src/overlays.ts'
+import { detectLabelTag, generateOverlayCSS } from '../src/overlays.ts'
 
 let passed = 0
 let failed = 0
@@ -96,6 +96,30 @@ eq(
   detectLabelTag('#+BEGIN_NOTE\n**FAQ**\nbody\n#+END_NOTE'),
   'faq',
 )
+
+function has(label: string, haystack: string, needle: string): void {
+  if (haystack.includes(needle)) {
+    passed++
+  } else {
+    failed++
+    console.error(`FAIL: ${label}\n  missing: ${needle}`)
+  }
+}
+function lacks(label: string, haystack: string, needle: string): void {
+  if (!haystack.includes(needle)) {
+    passed++
+  } else {
+    failed++
+    console.error(`FAIL: ${label}\n  should not contain: ${needle}`)
+  }
+}
+
+const hintCss = generateOverlayCSS(new Map([['u1', 'hint']]))
+has('hint overlay hides body until hover', hintCss, ':not(.admonition-revealed) > .admonition-icon + div > *')
+has('hint overlay shows reveal caption', hintCss, 'click to reveal')
+
+const faqCss = generateOverlayCSS(new Map([['u1', 'faq']]))
+lacks('faq (non-collapsed) has no reveal caption', faqCss, 'click to reveal')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) Deno.exit(1)
