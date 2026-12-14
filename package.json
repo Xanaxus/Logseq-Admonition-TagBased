@@ -1,7 +1,7 @@
 {
   "name": "logseq-admonitions",
   "description": "Tag-driven native admonitions for Logseq DB graphs",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Xanaxus",
   "license": "MIT",
   "private": true,

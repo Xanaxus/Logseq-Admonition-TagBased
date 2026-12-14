@@ -236,21 +236,7 @@ export const SETTINGS_SCHEMA = [
     type: 'object' as const,
     default: DEFAULT_ADMONITIONS,
     title: 'Admonition Configuration',
-    description: [
-      'Each key is an internal ID. Properties per entry:',
-      '• tag — hashtag trigger (e.g. "note", "spoiler")',
-      '• label — display text (e.g. "Note", "Spoiler")',
-      '• color — hex color (e.g. "#2563eb"); auto-derives the full palette',
-      '• glyph — Tabler Icons codepoint (e.g. "f89c") or inline SVG (starts with "<")',
-      '          Browse codepoints at tabler.io/icons',
-      '• font — CSS font-family override (omit → global default)',
-      '• fontSize — CSS font-size override (omit → global default)',
-      '• host — native wrapper: NOTE / TIP / WARNING / CAUTION / IMPORTANT / PINNED',
-      '         (required for non-native and custom entries)',
-      '• collapsed — true to hide body until clicked',
-      '• native — true marks a built-in Logseq keyword (do not set on custom entries)',
-      '• iconFont — glyph font family (default: "tabler-icons")',
-    ].join('\n'),
+    description: 'Use the "Admonitions Settings" toolbar button (plugin icon) for a user-friendly UI to edit these settings (add new, color picker, click to reveal). Advanced users can edit the raw JSON below.',
   },
 ]
 
@@ -287,7 +273,7 @@ export function buildRuntimeConfig(
     allTags.push(tag)
     allIds.push(id)
 
-    const nativeKw = NATIVE_KEYWORDS[id]
+    const nativeKw = NATIVE_KEYWORDS[tag]
     if (merged.native && nativeKw) {
       const colors = merged.color ? hexToColorTokens(merged.color) : undefined
       const info: NativeTypeInfo = { keyword: nativeKw, entry: merged, colors }

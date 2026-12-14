@@ -59,6 +59,15 @@ eq(
   '#+BEGIN_TIP\nuse spaced repetition\nand active recall\n#+END_TIP',
 )
 
+// --- Case-insensitive tag id: #warning / #Warning / #WARNING all match ---
+eq('mixed-case #Warning classifies native', classify('Warning')?.keyword, 'WARNING')
+eq('upper-case #WARNING classifies native', classify('WARNING')?.keyword, 'WARNING')
+eq(
+  'capitalized config key still resolves native keyword',
+  classifyTag('note', buildRuntimeConfig({ admonitions: { Note: { tag: 'note', label: 'Note', native: true } } }))?.nonNative,
+  false,
+)
+
 // --- Detection edges ---
 eq('non-callout tag yields no opener', earliest(findLiteralOpeners('just #random text', classify)), null)
 eq(
