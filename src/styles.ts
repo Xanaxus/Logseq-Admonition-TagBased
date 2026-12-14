@@ -1,34 +1,58 @@
 /**
- * Native-admonition CSS, injected by the plugin via logseq.provideStyle().
+ * Admonition CSS generator, driven by RuntimeConfig.
  *
- * This is the second half of the merge: the plugin rewrites a #tag into a
- * native `#+BEGIN_<TYPE>` block (see index.ts), and Logseq renders that as
- * `.admonitionblock.<type>`. This stylesheet themes those native blocks, so
- * the user does not have to install it as a separate custom.css / theme.
- *
- * Source: `logseq-db-admonitions.css` by sourcebert —
- * https://gist.github.com/sourcebert/cbeb4799cc8f0925f23f8f76471da288
- * The colors use Logseq DB graph Radix tokens (--rx-*), so they adapt to
- * light/dark.
+ * Produces the base `.admonitionblock` styles plus per-type color / font /
+ * glyph overrides. Native colors are derived from each type's hex accent via
+ * hexToColorTokens; special types (example, verse) keep their structural
+ * styling but honor font / color overrides from settings.
  */
-export const ADMONITION_CSS = `
-/* Admonitions (injected by logseq-admonitions plugin) */
+import type { RuntimeConfig, NativeTypeInfo } from './settings'
+import { encodeSvgForMask } from './settings'
+
+function glyphCSS(entry: { glyph?: string; iconFont?: string }): string {
+  if (!entry.glyph) return ''
+  const isSvg = entry.glyph.trimStart().startsWith('<')
+  if (isSvg) {
+    return `  content: "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  background-color: var(--admonition-color);
+  -webkit-mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(entry.glyph)}") no-repeat center / contain;
+          mask: url("data:image/svg+xml;utf8,${encodeSvgForMask(entry.glyph)}") no-repeat center / contain;`
+  }
+  return `  content: "\\${entry.glyph}";
+  font-family: ${entry.iconFont ?? '"tabler-icons"'};
+  font-size: 1.15em;
+  color: var(--admonition-color);`
+}
+
+export function generateAdmonitionCSS(config: RuntimeConfig): string {
+  const parts: string[] = []
+
+  // ── Base styles ──
+  parts.push(`
 .admonitionblock {
   --admonition-bg: var(--rx-gray-04);
   --admonition-color: inherit;
   --admonition-accent-color: var(--rx-gray-07);
   --admonition-element-bg: var(--rx-gray-05);
-  --admonition-font-size: .9em;
+  --admonition-font-size: ${config.globalFontSize};
+  --admonition-font-family: ${config.globalFont};
 
   padding: .8em 1.2em;
   border-radius: var(--ls-border-radius-low);
   background-color: var(--admonition-bg);
   color: var(--admonition-color);
+  font-family: var(--admonition-font-family) !important;
+}
+.admonitionblock :where(pre, code, p, span, strong, em, li) {
+  font-family: var(--admonition-font-family) !important;
 }
 
 .admonitionblock > .admonition-icon {
-  color: var(--admonition-accent-color);
-  border-right: .15em solid currentColor;
+  color: var(--admonition-color);
+  border-right: .15em solid var(--admonition-accent-color);
 }
 
 .admonitionblock > .admonition-icon > svg {
@@ -65,45 +89,146 @@ export const ADMONITION_CSS = `
   color: inherit;
 }
 
-.admonitionblock.note {
-  --admonition-bg: var(--rx-amber-03);
-  --admonition-color: var(--rx-amber-12);
-  --admonition-accent-color: var(--rx-amber-08);
-  --admonition-element-bg: var(--rx-amber-05);
-}
+.admonitionblock > .admonition-icon + div::before {
+  display: block;
+  color: var(--admonition-accent-color);
+  text-transform: uppercase;
+  font-size: .80em;
+  font-weight: 700;
+  letter-spacing: .05em;
+  margin-bottom: .25em;
+}`)
 
-.admonitionblock.tip {
-  --admonition-bg: var(--rx-cyan-03);
-  --admonition-color: var(--rx-cyan-12);
-  --admonition-accent-color: var(--rx-cyan-08);
-  --admonition-element-bg: var(--rx-cyan-05);
-}
+  // ── Per native type: colors, label, font, glyph ──
+  const ADMONITION_TYPES = ['NOTE', 'TIP', 'PINNED', 'IMPORTANT', 'WARNING', 'CAUTION']
 
-.admonitionblock.pinned {
-  --admonition-bg: var(--rx-teal-03);
-  --admonition-color: var(--rx-teal-12);
-  --admonition-accent-color: var(--rx-teal-08);
-  --admonition-element-bg: var(--rx-teal-05);
-}
+  for (const kw of ADMONITION_TYPES) {
+    const info = config.nativeByKeyword.get(kw)
+    if (!info) continue
+    const cls = kw.toLowerCase()
+    const { entry, colors } = info
 
-.admonitionblock.important {
-  --admonition-bg: var(--rx-red-03);
-  --admonition-color: var(--rx-red-12);
-  --admonition-accent-color: var(--rx-red-08);
-  --admonition-element-bg: var(--rx-red-05);
+    if (colors) {
+      parts.push(`
+.admonitionblock.${cls} {
+  --admonition-bg: ${colors.bg};
+  --admonition-color: ${colors.text};
+  --admonition-accent-color: ${colors.border};
+  --admonition-element-bg: ${colors.badge};
 }
+html.dark .admonitionblock.${cls} {
+  --admonition-color: ${colors.textDark};
+}`)
+    }
 
-.admonitionblock.warning {
-  --admonition-bg: var(--rx-orange-05);
-  --admonition-color: var(--rx-orange-12);
-  --admonition-accent-color: var(--rx-orange-09);
-  --admonition-element-bg: var(--rx-orange-07);
-}
+    if (entry.font || entry.fontSize) {
+      const fontLine = entry.font ? `  --admonition-font-family: ${entry.font};\n` : ''
+      const sizeLine = entry.fontSize ? `  --admonition-font-size: ${entry.fontSize};\n` : ''
+      parts.push(`.admonitionblock.${cls} {\n${fontLine}${sizeLine}}`)
+    }
 
-.admonitionblock.caution {
-  --admonition-bg: var(--rx-tomato-05);
-  --admonition-color: var(--rx-tomato-12);
-  --admonition-accent-color: var(--rx-tomato-09);
-  --admonition-element-bg: var(--rx-tomato-07);
+    parts.push(`.admonitionblock.${cls} > .admonition-icon + div::before { content: "${entry.label}"; }`)
+
+    if (entry.glyph) {
+      parts.push(`
+.admonitionblock.${cls} > .admonition-icon > svg { display: none !important; }
+.admonitionblock.${cls} > .admonition-icon::after {
+${glyphCSS(entry)}
+}`)
+    }
+  }
+
+  // ── EXAMPLE ──
+  const exInfo = config.nativeByKeyword.get('EXAMPLE')
+  const exFont = exInfo?.entry.font || config.globalFont
+  const exColors = exInfo?.colors
+
+  parts.push(`
+div.example,
+.example-block,
+.admonitionblock.example {
+  background-color: ${exColors?.bg ?? 'var(--rx-gray-03)'};
+  border: 1px solid ${exColors?.border ?? 'var(--rx-gray-06)'};
+  border-radius: var(--ls-border-radius-low);
+  padding: .8em 1.2em;
+  margin: .4em 0;
+  font-family: ${exFont} !important;
+  color: ${exColors?.text ?? 'var(--rx-gray-12)'};
 }
-`
+html.dark div.example,
+html.dark .example-block,
+html.dark .admonitionblock.example {
+  background-color: ${exColors ? exColors.bg : 'var(--rx-gray-04)'};
+  border-color: ${exColors?.border ?? 'var(--rx-gray-07)'};
+  ${exColors ? `color: ${exColors.textDark};` : ''}
+}
+div.example :where(pre, code, p, span),
+.example-block :where(pre, code, p, span),
+.admonitionblock.example :where(pre, code, p, span) {
+  font-family: inherit !important;
+  background: transparent !important;
+}`)
+
+  // ── VERSE ──
+  const vrInfo = config.nativeByKeyword.get('VERSE')
+  const vrFont = vrInfo?.entry.font || config.globalFont
+  const vrBorder = vrInfo?.colors?.border ?? 'var(--rx-gray-09, #6b6b6b)'
+
+  parts.push(`
+div.verse,
+.verse-block,
+.admonitionblock.verse {
+  position: relative;
+  background: transparent;
+  padding: 1.6em 2em;
+  margin: .6em 0;
+  font-family: ${vrFont};
+  font-size: 1.05em;
+  line-height: 1.65;
+  border: 1px solid ${vrBorder};
+  outline: 3px double ${vrBorder};
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+div.verse::before,
+div.verse::after,
+.verse-block::before,
+.verse-block::after,
+.admonitionblock.verse::before,
+.admonitionblock.verse::after {
+  position: absolute;
+  font-family: "Luminari", serif;
+  font-size: 1.6em;
+  line-height: 1;
+  color: ${vrBorder};
+  opacity: .7;
+  pointer-events: none;
+}
+div.verse::before,
+.verse-block::before,
+.admonitionblock.verse::before {
+  content: "\\2766";
+  top: -.15em;
+  left: .4em;
+  background: var(--ls-primary-background-color, var(--rx-gray-01, #fff));
+  padding: 0 .25em;
+}
+div.verse::after,
+.verse-block::after,
+.admonitionblock.verse::after {
+  content: "\\2766";
+  bottom: -.55em;
+  right: .4em;
+  background: var(--ls-primary-background-color, var(--rx-gray-01, #fff));
+  padding: 0 .25em;
+}
+div.verse :where(pre, p),
+.verse-block :where(pre, p),
+.admonitionblock.verse :where(pre, p) {
+  font-family: inherit;
+  background: transparent;
+  white-space: pre-wrap;
+}`)
+
+  return parts.join('\n')
+}
